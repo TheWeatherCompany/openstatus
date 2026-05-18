@@ -1,6 +1,7 @@
 import { Link } from "@/components/common/link";
 import { Note } from "@/components/common/note";
 import { FormCardGroup } from "@/components/forms/form-card";
+import { getPublicConfig } from "@/lib/public-config";
 import { useTRPC } from "@/lib/trpc/client";
 import type { ThemeKey } from "@openstatus/theme-store";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -84,6 +85,16 @@ export function FormStatusPageUpdate() {
 
   if (!statusPage || !monitors || !workspace) return null;
 
+  // Self-host is opinionated: every page is reachable at
+  // `https://<slug>.<STATUS_PAGE_ORIGIN>` via the wildcard ALB + wildcard
+  // ACM cert. Customer-owned custom domains aren't supported (the upstream
+  // verification widget calls Vercel APIs that don't apply here, and per-
+  // tenant cert provisioning would be a separate operator workflow). Hide
+  // the form entirely rather than show a permanently red "Domain Not Found"
+  // status. Existing `page.customDomain` rows keep working at the proxy
+  // layer; this just stops new ones from being set through the UI.
+  const { selfHost } = getPublicConfig();
+
   return (
     <FormCardGroup>
       <Note color="info">
@@ -110,18 +121,20 @@ export function FormStatusPageUpdate() {
           });
         }}
       />
-      <FormCustomDomain
-        locked={workspace.limits["custom-domain"] === false}
-        defaultValues={{
-          domain: statusPage.customDomain ?? undefined,
-        }}
-        onSubmit={async (values) => {
-          await updateCustomDomainMutation.mutateAsync({
-            id: Number.parseInt(id),
-            customDomain: values.domain,
-          });
-        }}
-      />
+      {selfHost ? null : (
+        <FormCustomDomain
+          locked={workspace.limits["custom-domain"] === false}
+          defaultValues={{
+            domain: statusPage.customDomain ?? undefined,
+          }}
+          onSubmit={async (values) => {
+            await updateCustomDomainMutation.mutateAsync({
+              id: Number.parseInt(id),
+              customDomain: values.domain,
+            });
+          }}
+        />
+      )}
       <FormLinks
         defaultValues={{
           homepageUrl: statusPage.homepageUrl ?? "",

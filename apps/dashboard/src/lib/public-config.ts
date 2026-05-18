@@ -33,12 +33,19 @@ export type PublicConfig = {
    * upstream default if you publish to *.openstatus.dev still.
    */
   statusPageOrigin: string;
+  /**
+   * True when SELF_HOST=true. Client components use this to hide upstream-SaaS-
+   * only UX (custom-domain verification widgets, Vercel-API-backed forms) on
+   * the opinionated self-host where the wildcard slug URL is the single answer.
+   */
+  selfHost: boolean;
 };
 
 function readServerConfig(): PublicConfig {
   return {
     openstatusUrl: process.env.OPENSTATUS_URL || "https://app.openstatus.dev",
     statusPageOrigin: process.env.STATUS_PAGE_ORIGIN || "openstatus.dev",
+    selfHost: process.env.SELF_HOST === "true",
   };
 }
 
@@ -63,6 +70,7 @@ export function getPublicConfig(): PublicConfig {
     return {
       openstatusUrl: "https://app.openstatus.dev",
       statusPageOrigin: "openstatus.dev",
+      selfHost: false,
     };
   }
   return readServerConfig();

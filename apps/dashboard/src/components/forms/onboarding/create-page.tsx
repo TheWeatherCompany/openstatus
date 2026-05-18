@@ -3,6 +3,7 @@
 // FIXME: use input-group instead
 import { InputWithAddons } from "@/components/common/input-with-addons";
 import { ThemePickerPopover } from "@/components/forms/status-page/theme-picker";
+import { getPublicConfig } from "@/lib/public-config";
 import { useTRPC } from "@/lib/trpc/client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { THEME_KEYS, type ThemeKey } from "@openstatus/theme-store";
@@ -110,6 +111,8 @@ export function CreatePageForm({
     name: "components",
   });
 
+  const { statusPageOrigin } = getPublicConfig();
+
   useEffect(() => {
     if (isUnique === false) {
       form.setError("slug", { message: SLUG_UNIQUE_ERROR_MESSAGE });
@@ -173,7 +176,7 @@ export function CreatePageForm({
               <FormControl>
                 <InputWithAddons
                   placeholder="status"
-                  trailing=".openstatus.dev"
+                  trailing={`.${statusPageOrigin}`}
                   {...field}
                 />
               </FormControl>

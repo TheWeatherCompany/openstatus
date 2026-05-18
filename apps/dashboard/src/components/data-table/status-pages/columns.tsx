@@ -2,6 +2,7 @@
 
 import { Link } from "@/components/common/link";
 import { TableCellLink } from "@/components/data-table/table-cell-link";
+import { getPublicConfig } from "@/lib/public-config";
 import type { RouterOutputs } from "@openstatus/api";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTableRowActions } from "./data-table-row-actions";
@@ -50,9 +51,10 @@ export const columns: ColumnDef<StatusPage>[] = [
     cell: ({ row }) => {
       const domain = row.getValue("domain");
       const slug = row.getValue("slug");
+      const { statusPageOrigin } = getPublicConfig();
       return (
         <TableCellLink
-          href={domain ? `https://${domain}` : `https://${slug}.openstatus.dev`}
+          href={domain ? `https://${domain}` : `https://${slug}.${statusPageOrigin}`}
           value={slug}
         />
       );
