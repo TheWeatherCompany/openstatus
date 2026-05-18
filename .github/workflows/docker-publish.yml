@@ -211,3 +211,64 @@ jobs:
           name: sbom-${{ matrix.service }}
           path: sbom-${{ matrix.service }}.spdx.json
           retention-days: 30
+
+  # ─────────────────────────────────────────────────────────────────────
+  # deploy-bot: after every successful main-branch build, bump the image
+  # tags in TheWeatherCompany/mercury-openstatus/mercury.yaml to the new
+  # commit SHA. mercury.yaml's `helmValues.services.*.image.tag` values
+  # are SHA-pinned (NOT `:latest`) so the bump is what actually triggers
+  # a Flux re-render + pod roll on dev. Without this step, every fork
+  # change would require a manual mercury-openstatus PR.
+  #
+  # Workflow_dispatch (nonprod/prod promotion) is intentionally skipped —
+  # nonprod/prod deploys are gated by a mercury-openstatus tag push
+  # (v*-rc.* / v*), not by an automatic main-branch commit.
+  # ─────────────────────────────────────────────────────────────────────
+  bump-mercury-yaml:
+    runs-on: ubuntu-latest
+    needs: [prepare, build-and-push]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    steps:
+      - name: Compute short SHA
+        id: sha
+        run: echo "short=$(echo '${{ github.sha }}' | cut -c1-7)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout mercury-openstatus
+        uses: actions/checkout@v4
+        with:
+          repository: TheWeatherCompany/mercury-openstatus
+          token: ${{ secrets.MERCURY_GITHUB_TOKEN }}
+          path: mercury-openstatus
+
+      - name: Bump image tags in mercury.yaml
+        working-directory: mercury-openstatus
+        run: |
+          # Match `tag: "<7-char-hex>"` (the pinned-SHA shape) and replace
+          # with the new SHA. Skip if file already on this SHA (no-op merge
+          # would still trigger the release pipeline pointlessly).
+          NEW="${{ steps.sha.outputs.short }}"
+          if grep -q "tag: \"${NEW}\"" mercury.yaml; then
+            echo "mercury.yaml already on SHA ${NEW} — nothing to do"
+            exit 0
+          fi
+          # Bash regex with POSIX char class — works on macOS and Linux runners
+          sed -i -E "s/(tag: \")[0-9a-f]{7}(\")/\\1${NEW}\\2/g" mercury.yaml
+          echo "Bumped to ${NEW}:"
+          grep -n 'tag:' mercury.yaml
+
+      - name: Commit + push
+        working-directory: mercury-openstatus
+        run: |
+          if git diff --quiet mercury.yaml; then
+            echo "No diff — skipping commit"
+            exit 0
+          fi
+          git config user.name "twc-mercury[bot]"
+          git config user.email "twc-mercury@users.noreply.github.com"
+          git add mercury.yaml
+          git commit \
+            -m "chore(deploy): bump fork image tag to ${{ steps.sha.outputs.short }}" \
+            -m "Auto-bump from openstatus@${{ github.sha }} after ECR push. Triggers mercury-actions release → Flux re-render → pod roll."
+          git push origin main
