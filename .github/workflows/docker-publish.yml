@@ -53,32 +53,17 @@ jobs:
       - name: Determine services to build
         id: set-services
         run: |
+          # push:main always rebuilds the full image set so the auto-bump step
+          # below can pin every fork-built service in mercury-openstatus's
+          # mercury.yaml to one consistent SHA per commit. Selective per-path
+          # rebuilding broke the bump (other services' SHA tags wouldn't exist
+          # in ECR → ImagePullBackOff). Wall-clock is gated by the slowest
+          # build (dashboard ~27m, status-page ~24m) which run in parallel.
+          # workflow_dispatch lets operators narrow the set for promotion.
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            # Convert comma-separated input to JSON array
             SERVICES=$(echo "${{ inputs.services }}" | tr ',' '\n' | jq -R . | jq -sc .)
           else
-            # Detect changed files
-            CHANGED=$(git diff --name-only HEAD~1 HEAD)
-            SERVICES_LIST=()
-
-            # packages/** changes affect all services (including migrate-runner,
-            # which pulls packages/db source into its image).
-            if echo "$CHANGED" | grep -q '^packages/'; then
-              SERVICES_LIST=("server" "dashboard" "workflows" "private-location" "status-page" "checker" "private-location-probe" "migrate-runner")
-            else
-              for svc in server dashboard workflows private-location status-page checker migrate-runner; do
-                if echo "$CHANGED" | grep -q "^apps/$svc/"; then
-                  SERVICES_LIST+=("$svc")
-                fi
-              done
-              # `private-location-probe` shares context with `checker` (Go module
-              # in apps/checker/) but uses a different Dockerfile target — rebuild
-              # whenever apps/checker/** changes.
-              if echo "$CHANGED" | grep -q '^apps/checker/'; then
-                SERVICES_LIST+=("private-location-probe")
-              fi
-            fi
-
+            SERVICES_LIST=("server" "dashboard" "workflows" "private-location" "status-page" "checker" "private-location-probe" "migrate-runner")
             SERVICES=$(printf '%s\n' "${SERVICES_LIST[@]}" | jq -R . | jq -sc .)
           fi
 
