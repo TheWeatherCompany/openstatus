@@ -6,6 +6,7 @@ import { FormSheetStatusReport } from "@/components/forms/status-report/sheet";
 import { toCheckboxTreeItems } from "@/components/ui/checkbox-tree";
 import { getNextStatus } from "@/data/status-report-updates.client";
 import { getActions } from "@/data/status-reports.client";
+import { getPublicConfig } from "@/lib/public-config";
 import { useTRPC } from "@/lib/trpc/client";
 import type { RouterOutputs } from "@openstatus/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,10 +31,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     edit: () => buttonUpdateRef.current?.click(),
     "view-report": () => {
       if (typeof window !== "undefined") {
+        const { statusPageOrigin } = getPublicConfig();
         window.open(
           `https://${
             row.original.page.customDomain ||
-            `${row.original.page.slug}.openstatus.dev`
+            `${row.original.page.slug}.${statusPageOrigin}`
           }/events/report/${row.original.id}`,
           "_blank",
         );
