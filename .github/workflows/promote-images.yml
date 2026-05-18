@@ -1,0 +1,163 @@
+name: Promote Docker Images
+
+# Image promotion (NOT rebuild). Pulls the exact bytes/manifest from the
+# source environment's ECR and pushes the same digest to the target
+# environment's ECR. Uses `crane` so multi-arch manifest lists are
+# preserved end-to-end — the prod image is the same SHA256 as dev's
+# image, byte-identical, audit-friendly. This is the standard
+# "build once, promote many" pattern.
+#
+# Why not just rebuild per env? Three reasons:
+#   1. Different ECR digests per env mean prod isn't provably the same
+#      bytes you tested in dev. SOC-2 / change-management win.
+#   2. Saves compute — the dashboard Next.js standalone build alone is
+#      ~27 minutes. Promotion is seconds (just stream layers).
+#   3. Locks in the "image tag IS the git SHA" invariant — promotion
+#      doesn't change the SHA, so mercury.yaml's pin works across envs.
+#
+# OIDC dance: two configure-aws-credentials steps in sequence, one per
+# environment. amazon-ecr-login@v2 writes docker creds to ~/.docker/
+# config.json under the registry hostname; the second login is additive
+# (different hostname → different config entry), so crane can auth to
+# both source-pull and target-push in the same job.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_env:
+        description: 'Source ECR (where the image already exists)'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - nonprod
+      target_env:
+        description: 'Target ECR (where to promote the image)'
+        required: true
+        type: choice
+        options:
+          - nonprod
+          - prod
+      tag:
+        description: 'Image tag to promote (e.g., the git SHA, 4b523f2)'
+        required: true
+        type: string
+      services:
+        description: 'Services to promote (comma-separated; default = all)'
+        required: false
+        default: 'server,dashboard,workflows,private-location,status-page,checker,private-location-probe,migrate-runner'
+        type: string
+
+concurrency:
+  # Per-target lane — promoting to nonprod doesn't conflict with
+  # promoting to prod, and neither conflicts with docker-publish.yml
+  # (which uses `docker-${{ github.ref }}`).
+  group: promote-${{ inputs.target_env }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.set.outputs.services }}
+    steps:
+      - name: Parse services input
+        id: set
+        run: |
+          SERVICES=$(echo "${{ inputs.services }}" | tr ',' '\n' | jq -R . | jq -sc .)
+          echo "services=$SERVICES" >> "$GITHUB_OUTPUT"
+          echo "Promoting: $SERVICES"
+
+  promote:
+    runs-on: ubuntu-latest
+    needs: prepare
+    environment: ${{ inputs.target_env }}
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.prepare.outputs.services) }}
+
+    steps:
+      - name: Resolve source account
+        id: src
+        run: |
+          # GitHub Environments only expose vars for the env declared at the
+          # job level (= target). Source account is looked up from a fixed
+          # mapping — same dictionary mercury-actions/release.yaml uses.
+          declare -A ACCOUNTS=( ["dev"]="466623783948" ["nonprod"]="897876332247" ["prod"]="421387060069" )
+          SRC_ACCOUNT="${ACCOUNTS[${{ inputs.source_env }}]}"
+          if [ -z "$SRC_ACCOUNT" ]; then
+            echo "::error::Unknown source_env: ${{ inputs.source_env }}"
+            exit 1
+          fi
+          echo "account=$SRC_ACCOUNT" >> "$GITHUB_OUTPUT"
+          echo "registry=${SRC_ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com" >> "$GITHUB_OUTPUT"
+
+      - name: Install crane
+        run: |
+          # Pinned version for reproducibility. crane is a single static binary
+          # from go-containerregistry — preserves multi-arch manifest lists
+          # when copying between registries (docker pull/push would lose
+          # the non-host platform).
+          curl -fsSL https://github.com/google/go-containerregistry/releases/download/v0.20.2/go-containerregistry_Linux_x86_64.tar.gz \
+            | sudo tar xz -C /usr/local/bin crane
+          crane version
+
+      # Step 1: Auth to SOURCE ECR (pull rights)
+      - name: Configure AWS — source (${{ inputs.source_env }})
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ steps.src.outputs.account }}:role/mercury-github-actions-su
+          aws-region: us-east-1
+
+      - name: Login to source ECR
+        id: src-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Step 2: Auth to TARGET ECR (push rights). configure-aws-credentials
+      # replaces the AWS_* env vars; amazon-ecr-login writes to docker
+      # config under the target registry hostname — additive vs source.
+      - name: Configure AWS — target (${{ inputs.target_env }})
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/mercury-github-actions-su
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Login to target ECR
+        id: dst-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Ensure target ECR repository exists
+        run: |
+          aws ecr describe-repositories --repository-names openstatus/${{ matrix.service }} 2>/dev/null \
+            || aws ecr create-repository \
+                 --repository-name openstatus/${{ matrix.service }} \
+                 --image-scanning-configuration scanOnPush=true
+
+      # Step 3: Stream layers from source → target. Idempotent — if the
+      # target already has the tag pointing at the same digest, crane is
+      # a no-op. Multi-arch manifest list is preserved as-is.
+      - name: Promote image
+        run: |
+          SRC="${{ steps.src-ecr.outputs.registry }}/openstatus/${{ matrix.service }}:${{ inputs.tag }}"
+          DST="${{ steps.dst-ecr.outputs.registry }}/openstatus/${{ matrix.service }}:${{ inputs.tag }}"
+          echo "Promoting:"
+          echo "  src: $SRC"
+          echo "  dst: $DST"
+          crane copy "$SRC" "$DST"
+
+      - name: Verify promoted digest matches source
+        run: |
+          SRC_DIGEST=$(crane digest "${{ steps.src-ecr.outputs.registry }}/openstatus/${{ matrix.service }}:${{ inputs.tag }}")
+          DST_DIGEST=$(crane digest "${{ steps.dst-ecr.outputs.registry }}/openstatus/${{ matrix.service }}:${{ inputs.tag }}")
+          echo "source digest: $SRC_DIGEST"
+          echo "target digest: $DST_DIGEST"
+          if [ "$SRC_DIGEST" != "$DST_DIGEST" ]; then
+            echo "::error::Digest mismatch after promote — manifest copy failed"
+            exit 1
+          fi
+          echo "✅ Byte-identical promotion confirmed"
