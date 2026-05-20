@@ -183,6 +183,33 @@ function resolveUrl(kuma: KumaMonitor): string {
   return kuma.hostname ?? "";
 }
 
+// uptime-kuma stores headers as a JSON object like {"Authorization":"Bearer x"};
+// openstatus expects an array like [{"key":"Authorization","value":"Bearer x"}].
+// The dashboard's selectMonitorSchema does JSON.parse() on the column and
+// validates with z.array(...) — non-array shapes bubble up as a 400 on
+// monitor.list. Transform on insert to match.
+function normalizeHeaders(raw: string | null): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("[")) return trimmed; // already array-shaped
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) return trimmed;
+    if (parsed && typeof parsed === "object") {
+      const arr = Object.entries(parsed).map(([key, value]) => ({
+        key,
+        value: String(value),
+      }));
+      return JSON.stringify(arr);
+    }
+  } catch {
+    // fall through — non-JSON content is dropped (we'd rather not write
+    // garbage that breaks the dashboard's list query)
+  }
+  return "";
+}
+
 // --- main --------------------------------------------------------------------
 
 const dump: Dump = JSON.parse(await Bun.file(dumpPath).text());
@@ -261,7 +288,7 @@ for (const m of dump.monitors) {
 
   const periodicity = mapPeriodicity(m.interval);
   const method = (m.method || "GET").toUpperCase();
-  const headers = m.headers || "";
+  const headers = normalizeHeaders(m.headers);
   const body = m.body || "";
   const timeoutMs = (m.timeout || 30) * 1000;
   const retry = Math.max(0, m.maxretries || 3);
