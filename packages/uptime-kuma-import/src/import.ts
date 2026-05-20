@@ -104,6 +104,12 @@ const dumpPath = arg("dump");
 const databaseUrl = arg("database-url", process.env.DATABASE_URL || "");
 const authToken = process.env.DATABASE_AUTH_TOKEN || "";
 const workspaceId = Number.parseInt(arg("workspace-id", "1"), 10);
+// 0 = leave unwired (multi-region only). Default 1 = use the chart-managed-eks
+// private-location that the openstatus-stack chart auto-provisions on install.
+const privateLocationId = Number.parseInt(arg("private-location-id", "1"), 10);
+// Empty regions = private-location only. Pass a comma-list like "iad,cdg" to
+// enable multi-region probing on top.
+const regions = arg("regions", "");
 const dryRun = process.argv.includes("--dry-run");
 
 if (!databaseUrl) {
@@ -289,7 +295,7 @@ for (const m of dump.monitors) {
       periodicity,
       "active",
       1, // active
-      "iad", // single region by default; operator can edit per-monitor
+      regions, // empty by default → use private-location only (see --regions / --private-location-id)
       "http",
       timeoutMs,
       retry,
@@ -302,8 +308,17 @@ for (const m of dump.monitors) {
   const osId = Number(result.rows[0].id);
   monitorIdMap.set(m.id, osId);
   monitorsCreated++;
+
+  if (privateLocationId > 0) {
+    await client.execute({
+      sql: `INSERT INTO private_location_to_monitor (private_location_id, monitor_id, created_at)
+            VALUES (?, ?, strftime('%s','now'))`,
+      args: [privateLocationId, osId],
+    });
+  }
+
   console.log(
-    `  +     kuma#${m.id} → openstatus#${osId} "${m.name}"`,
+    `  +     kuma#${m.id} → openstatus#${osId} "${m.name}"${privateLocationId > 0 ? ` [pl=${privateLocationId}]` : ""}`,
   );
 }
 
@@ -399,12 +414,16 @@ for (const g of dump.groups) {
     continue;
   }
 
+  // NOTE: page_component_groups doesn't have an "order" column in the
+  // deployed prod libSQL (Drizzle schema drift — schema.ts defines it, the
+  // applied migration doesn't). page_component DOES have it (used to order
+  // monitors within a group), so ordering still works at the link layer.
   const result = await client.execute({
     sql: `INSERT INTO page_component_groups (
-      workspace_id, page_id, name, "order", created_at, updated_at
-    ) VALUES (?,?,?,?,strftime('%s','now'),strftime('%s','now'))
+      workspace_id, page_id, name, created_at, updated_at
+    ) VALUES (?,?,?,strftime('%s','now'),strftime('%s','now'))
     RETURNING id`,
-    args: [workspaceId, targetPageId, g.name.trim(), g.weight],
+    args: [workspaceId, targetPageId, g.name.trim()],
   });
 
   groupIdMap.set(g.id, Number(result.rows[0].id));
