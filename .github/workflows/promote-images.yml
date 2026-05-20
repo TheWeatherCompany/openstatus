@@ -32,11 +32,13 @@ on:
         options:
           - dev
           - nonprod
+          - prod
       target_env:
         description: 'Target ECR (where to promote the image)'
         required: true
         type: choice
         options:
+          - dev
           - nonprod
           - prod
       tag:
