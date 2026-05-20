@@ -3,3 +3,8 @@ packages:
   - "!apps/migrate-runner"
   - "packages/**/*"
   - "packages/config/*"
+  # Fork addition: uptime-kuma-import is a standalone Bun tool (not part of
+  # the dashboard/server/status-page build graph). Excluded so `pnpm install
+  # --frozen-lockfile` in Docker builds doesn't try to resolve its bun-only
+  # devDeps against the monorepo lockfile.
+  - "!packages/uptime-kuma-import"
