@@ -1,5 +1,6 @@
 import type { DefaultSession } from "next-auth";
 import NextAuth, { AuthError } from "next-auth";
+import type { Provider } from "next-auth/providers";
 
 import { db, eq } from "@openstatus/db";
 import { viewer } from "@openstatus/db/src/schema";
@@ -20,8 +21,8 @@ export type { DefaultSession };
 // upstream behavior (host-scoped cookie).
 const cookieDomain = process.env.AUTH_COOKIE_DOMAIN;
 
-function buildProviders() {
-  const providers = [ResendProvider];
+function buildProviders(): Provider[] {
+  const providers: Provider[] = [ResendProvider];
   if (
     process.env.AUTH_OKTA_ID &&
     process.env.AUTH_OKTA_SECRET &&
