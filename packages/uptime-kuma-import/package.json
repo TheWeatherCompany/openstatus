@@ -1,0 +1,21 @@
+{
+  "name": "@openstatus/uptime-kuma-import",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Migrate uptime-kuma monitors + status pages into an openstatus libSQL database. Reads JSON dumps produced from uptime-kuma's sqlite (see README).",
+  "type": "module",
+  "scripts": {
+    "import": "bun src/import.ts",
+    "dump": "bash scripts/dump-kuma.sh"
+  },
+  "bin": {
+    "uptime-kuma-import": "src/import.ts"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.15.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.0.0"
+  }
+}
