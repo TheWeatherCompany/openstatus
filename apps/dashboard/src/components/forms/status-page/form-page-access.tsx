@@ -31,7 +31,9 @@ import {
 import { Switch } from "@openstatus/ui/components/ui/switch";
 import { cn } from "@openstatus/ui/lib/utils";
 import { isTRPCClientError } from "@trpc/client";
-import { Key, Lock, LockOpen, ShieldAlert, ShieldUser } from "lucide-react";
+import { Key, Lock, LockOpen, ShieldAlert, ShieldCheck, ShieldUser } from "lucide-react";
+
+import { getPublicConfig } from "@/lib/public-config";
 import { useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -42,6 +44,7 @@ const accessTypeSchema = z.enum([
   "password",
   "email-domain",
   "ip-restriction",
+  "sso",
 ]);
 
 const schema = z.object({
@@ -94,10 +97,16 @@ export function FormPageAccess({
   onSubmit: (values: FormValues) => Promise<void>;
 }) {
   const [isPending, startTransition] = useTransition();
+  // Fork addition: default new pages to SSO when the dashboard is in self-host
+  // mode (i.e. Okta is wired). Preserves upstream "public" default elsewhere.
+  const defaultAccessType: z.infer<typeof accessTypeSchema> = getPublicConfig()
+    .selfHost
+    ? "sso"
+    : "public";
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: defaultValues ?? {
-      accessType: "public",
+      accessType: defaultAccessType,
       password: "",
       authEmailDomains: [],
       allowedIpRanges: [],
@@ -152,7 +161,7 @@ export function FormPageAccess({
                     <RadioGroup
                       onValueChange={field.onChange}
                       defaultValue={field.value}
-                      className="grid grid-cols-2 gap-4 sm:grid-cols-4"
+                      className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5"
                     >
                       {[
                         { value: "public", icon: LockOpen, label: "Public" },
@@ -167,6 +176,19 @@ export function FormPageAccess({
                           icon: ShieldAlert,
                           label: "IP Restriction",
                         },
+                        // Fork addition: Okta SSO option, only shown when the
+                        // dashboard itself is configured for self-host Okta
+                        // (NEXT-injected via PublicConfig.selfHost). For upstream
+                        // SaaS this would render dead UI, so it's hidden there.
+                        ...(getPublicConfig().selfHost
+                          ? [
+                              {
+                                value: "sso",
+                                icon: ShieldCheck,
+                                label: "Okta SSO",
+                              },
+                            ]
+                          : []),
                       ].map((type) => {
                         return (
                           <FormItem
@@ -247,6 +269,14 @@ export function FormPageAccess({
                   </FormItem>
                 )}
               />
+            </FormCardContent>
+          ) : null}
+          {watchAccessType === "sso" ? (
+            <FormCardContent className="grid gap-4">
+              <FormDescription>
+                Anyone who can sign in to Okta passes the gate. No additional
+                per-page setup is needed.
+              </FormDescription>
             </FormCardContent>
           ) : null}
           {watchAccessType === "ip-restriction" ? (

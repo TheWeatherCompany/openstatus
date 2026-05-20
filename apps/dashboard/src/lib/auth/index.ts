@@ -60,10 +60,34 @@ function buildProviders(): Provider[] {
   return providers;
 }
 
+// Fork addition (TWC self-host): when AUTH_COOKIE_DOMAIN is set (e.g.
+// ".openstatus.dev.mercury.weather.com"), NextAuth issues the session cookie
+// scoped to that domain. The status-page subdomains share that same cookie,
+// so an Okta sign-in on the dashboard is enough to satisfy the SSO page-access
+// gate on `<slug>.openstatus.<env>.mercury.weather.com`. Leave unset to fall
+// back to upstream's host-scoped cookies (no cross-subdomain sharing).
+const cookieDomain = process.env.AUTH_COOKIE_DOMAIN;
+
 export const { handlers, signIn, signOut, auth } = NextAuth({
   // debug: true,
   adapter,
   providers: buildProviders(),
+  ...(cookieDomain
+    ? {
+        cookies: {
+          sessionToken: {
+            name: "__Secure-authjs.session-token",
+            options: {
+              domain: cookieDomain,
+              httpOnly: true,
+              sameSite: "lax",
+              path: "/",
+              secure: true,
+            },
+          },
+        },
+      }
+    : {}),
   callbacks: {
     async signIn(params) {
       // We keep updating the user info when we loggin in

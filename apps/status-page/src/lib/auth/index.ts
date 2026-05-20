@@ -8,14 +8,50 @@ import { getValidCustomDomain } from "@/lib/domain";
 import { getQueryClient, trpc } from "@/lib/trpc/server";
 import { headers } from "next/headers";
 import { adapter } from "./adapter";
-import { ResendProvider } from "./providers";
+import { OktaProvider, ResendProvider } from "./providers";
 
 export type { DefaultSession };
+
+// Fork addition (TWC self-host): when AUTH_COOKIE_DOMAIN is set (the chart's
+// shared-ingress domain, e.g. ".openstatus.dev.mercury.weather.com"), NextAuth
+// scopes the session cookie to that domain. This is what makes the dashboard's
+// session reachable from every per-tenant status-page subdomain — and lets the
+// SSO page-access gate ride on the same cookie. Leave unset to fall back to
+// upstream behavior (host-scoped cookie).
+const cookieDomain = process.env.AUTH_COOKIE_DOMAIN;
+
+function buildProviders() {
+  const providers = [ResendProvider];
+  if (
+    process.env.AUTH_OKTA_ID &&
+    process.env.AUTH_OKTA_SECRET &&
+    process.env.AUTH_OKTA_ISSUER
+  ) {
+    providers.push(OktaProvider);
+  }
+  return providers;
+}
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   debug: process.env.NODE_ENV === "development",
   adapter,
-  providers: [ResendProvider],
+  providers: buildProviders(),
+  ...(cookieDomain
+    ? {
+        cookies: {
+          sessionToken: {
+            name: "__Secure-authjs.session-token",
+            options: {
+              domain: cookieDomain,
+              httpOnly: true,
+              sameSite: "lax",
+              path: "/",
+              secure: true,
+            },
+          },
+        },
+      }
+    : {}),
   callbacks: {
     async signIn(params) {
       const _headers = await headers();
@@ -30,6 +66,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       const { prefix } = getValidCustomDomain(req);
 
       if (!prefix || !params.user.email) return false;
+
+      // For Okta SSO sign-ins, skip the per-page email-domain validation
+      // (the proxy's resolveSsoAction enforces page.authEmailDomains post-auth).
+      // The session-cookie domain config above makes this auth reusable
+      // across every status-page subdomain — no per-page handshake needed.
+      if (params.account?.provider === "okta") {
+        return true;
+      }
 
       const queryClient = getQueryClient();
       // NOTE: throws an error if the email domain is not allowed

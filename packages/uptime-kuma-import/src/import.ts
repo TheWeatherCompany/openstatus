@@ -110,6 +110,16 @@ const privateLocationId = Number.parseInt(arg("private-location-id", "1"), 10);
 // Empty regions = private-location only. Pass a comma-list like "iad,cdg" to
 // enable multi-region probing on top.
 const regions = arg("regions", "");
+// Default access type for status pages created by this run. For self-host
+// behind Okta the right answer is "sso" — anyone signed into the dashboard's
+// Okta tenant can view the page. Set to "public" or any other pageAccessTypes
+// value to override.
+const defaultAccessType = arg("default-access-type", "sso");
+// When set, all PRE-EXISTING pages in the target workspace with accessType=public
+// are upgraded to the default-access-type. Idempotent: re-runs are no-ops.
+const upgradeExistingPagesToDefault = process.argv.includes(
+  "--upgrade-existing-pages-to-default",
+);
 const dryRun = process.argv.includes("--dry-run");
 
 if (!databaseUrl) {
@@ -355,6 +365,36 @@ console.log(
 
 // --- status pages ------------------------------------------------------------
 
+// Idempotent backfill: bump pre-existing pages that are still on the upstream
+// default ("public") to the operator's chosen default (typically "sso").
+// Pages with deliberate non-public settings (password / email-domain /
+// ip-restriction / already-sso) are left alone. Re-runs are no-ops.
+if (upgradeExistingPagesToDefault) {
+  console.log(
+    `\n=== backfilling existing pages: public → ${defaultAccessType} ===`,
+  );
+  if (dryRun) {
+    const candidates = await client.execute({
+      sql: "SELECT id, slug, title FROM page WHERE workspace_id = ? AND access_type = 'public'",
+      args: [workspaceId],
+    });
+    for (const row of candidates.rows) {
+      console.log(
+        `  would upgrade page#${row.id} "${row.title}" (slug=${row.slug})`,
+      );
+    }
+    console.log(`  (${candidates.rows.length} pages would be upgraded)`);
+  } else {
+    const result = await client.execute({
+      sql: "UPDATE page SET access_type = ?, updated_at = strftime('%s','now') WHERE workspace_id = ? AND access_type = 'public'",
+      args: [defaultAccessType, workspaceId],
+    });
+    console.log(
+      `  upgraded ${result.rowsAffected ?? 0} pages public → ${defaultAccessType}`,
+    );
+  }
+}
+
 console.log(`\n=== importing ${dump.status_pages.length} status pages ===`);
 const pageIdMap = new Map<number, number>();
 let pagesCreated = 0;
@@ -381,6 +421,13 @@ for (const p of dump.status_pages) {
     continue;
   }
 
+  // accessType precedence (highest → lowest):
+  //   1. uptime-kuma page has a password set → "password" (preserves the original gate)
+  //   2. operator-supplied --default-access-type (defaults to "sso" — see flags above)
+  //   3. "public"
+  const accessType = p.password
+    ? "password"
+    : defaultAccessType || "public";
   const result = await client.execute({
     sql: `INSERT INTO page (
       workspace_id, title, description, icon, slug, custom_domain,
@@ -398,7 +445,7 @@ for (const p of dump.status_pages) {
       p.published ? 1 : 0,
       mapTheme(p.theme),
       p.password,
-      p.password ? "password" : "public",
+      accessType,
       "en",
     ],
   });
