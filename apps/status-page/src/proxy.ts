@@ -17,6 +17,16 @@ export default auth(async (req) => {
   const passthroughResponse = NextResponse.next();
   const host = req.headers.get("x-forwarded-host");
 
+  // Build `origin` from the proxy headers, NOT `req.nextUrl.origin`. In
+  // Next.js standalone deployments the latter derives from the pod's
+  // HOSTNAME env var (set to 0.0.0.0:3000 in the chart) — which then leaks
+  // into URLs we hand to NextAuth (e.g. `callbackUrl=https://0.0.0.0:3000/...`)
+  // and Okta rejects them with `error=Configuration`. Falling back to
+  // `req.nextUrl.origin` only when the headers are missing (local-dev, where
+  // 0.0.0.0 doesn't apply and the URL is honest).
+  const xfProto = req.headers.get("x-forwarded-proto") ?? "https";
+  const origin = host ? `${xfProto}://${host}` : req.nextUrl.origin;
+
   const initialRoute = resolveRoute({
     host,
     urlHost: url.host,
@@ -70,7 +80,7 @@ export default auth(async (req) => {
     search: url.search,
     isSelfHosted,
     requestUrl: req.url,
-    origin: req.nextUrl.origin,
+    origin,
     cookiePassword: req.cookies.get(createProtectedCookieKey(_page.slug))
       ?.value,
     queryPassword: url.searchParams.get("pw"),
