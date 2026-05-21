@@ -4,6 +4,7 @@ import { resolveEmailDomainAction } from "./resolve-email-domain-action";
 import { resolveIpRestrictionAction } from "./resolve-ip-restriction-action";
 import { resolveLocaleAction } from "./resolve-locale-action";
 import { resolvePasswordAction } from "./resolve-password-action";
+import { resolveSsoAction } from "./resolve-sso-action";
 import { type Action, type ComposeInput, passthrough } from "./types";
 
 export type { ComposeInput };
@@ -32,6 +33,7 @@ export function composePageAction(input: ComposeInput): Action {
     resolveLocaleAction(input) ??
     resolvePasswordAction(input) ??
     resolveEmailDomainAction(input) ??
+    resolveSsoAction(input) ??
     resolveIpRestrictionAction(input) ??
     resolveCustomDomainRewrite(input) ??
     resolveDefaultRewrite(input) ??
