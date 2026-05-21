@@ -14,21 +14,26 @@ type Input = Pick<
  * SSO-gated page access control (fork addition for TWC self-host).
  *
  * Anyone with a valid NextAuth session from the OAuth provider the dashboard
- * uses (Okta) passes. No per-page email-domain configuration — Okta itself
- * is the source of truth for who can view the page; the IdP's user
- * directory enforces membership.
- *
- * The dashboard's session cookie is shared across
+ * uses (Okta) passes. The dashboard's session cookie is shared across
  * `*.openstatus.<env>.mercury.weather.com` via NextAuth's
  * `cookies.sessionToken.options.domain` (driven by AUTH_COOKIE_DOMAIN), so
  * a dashboard login is enough to satisfy the gate on any status-page
  * subdomain.
  *
- * Flow:
- *   - No session → redirect to /api/auth/signin/okta with `callbackUrl`
- *     pointing back at the original page URL.
- *   - Session present + on /login → bounce to the originally-requested URL
- *     or page root (gate-out after a callback completes).
+ * The signin redirect targets the DASHBOARD, not the per-tenant status-page
+ * subdomain. Why: status-page serves the wildcard host
+ * `*.openstatus.<env>.mercury.weather.com`, which means we cannot set a
+ * single stable AUTH_URL on the status-page pod. Without AUTH_URL, NextAuth
+ * falls back to the pod's HOSTNAME (0.0.0.0:3000) when constructing
+ * redirect targets — and Okta rejects 0.0.0.0:3000 as the callback URL.
+ * The dashboard has a stable AUTH_URL (apex host), so we hand the OAuth
+ * dance off to it. The shared cookie then satisfies the status-page gate
+ * on the user's return.
+ *
+ * DASHBOARD_BASE_URL must be set in self-host (chart injects it from
+ * .Values.global.dashboardUrl). If unset, falls back to `origin` and the
+ * status-page handles signin locally (works on a single-host setup, broken
+ * on wildcard).
  */
 export function resolveSsoAction({
   route,
@@ -45,11 +50,12 @@ export function resolveSsoAction({
 
   const hasSession = !!authEmail;
   const isOnLogin = pathname.endsWith("/login");
+  const signInOrigin = process.env.DASHBOARD_BASE_URL ?? origin;
 
   if (!hasSession) {
     const callbackUrl =
       redirectParam ?? `${origin}${buildExternalPath(route, "")}`;
-    const signInUrl = new URL(`${origin}/api/auth/signin/okta`);
+    const signInUrl = new URL(`${signInOrigin}/api/auth/signin/okta`);
     signInUrl.searchParams.set("callbackUrl", callbackUrl);
     return {
       type: "redirect",

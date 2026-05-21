@@ -36,6 +36,7 @@ import { z } from "zod";
 import { IconCloudProviderTooltip } from "@/components/common/icon-cloud-provider";
 import { Note, NoteButton } from "@/components/common/note";
 import { UpgradeDialog } from "@/components/dialogs/upgrade";
+import { getPublicConfig } from "@/lib/public-config";
 import { useTRPC } from "@/lib/trpc/client";
 import {
   formatRegionCode,
@@ -47,7 +48,11 @@ import { isTRPCClientError } from "@trpc/client";
 import { CircleX, Globe, Info } from "lucide-react";
 
 const DEFAULT_PERIODICITY = "10m";
-const DEFAULT_REGIONS = ["ams", "fra", "iad", "syd", "jnb", "gru"];
+// In self-host the upstream public-cloud regions don't exist — monitors run
+// from chart-managed private-locations only. Default regions=[] so a new
+// monitor doesn't get scheduled against `ams/fra/iad/...` that will never
+// execute. The hosted default is preserved for upstream/OSS builds.
+const DEFAULT_REGIONS_HOSTED = ["ams", "fra", "iad", "syd", "jnb", "gru"];
 const PERIODICITY = monitorPeriodicity.filter((p) => p !== "other");
 const DEFAULT_PRIVATE_LOCATIONS = [] satisfies { id: number; name: string }[];
 
@@ -75,7 +80,7 @@ export function FormSchedulingRegions({
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: defaultValues ?? {
-      regions: DEFAULT_REGIONS,
+      regions: getPublicConfig().selfHost ? [] : DEFAULT_REGIONS_HOSTED,
       periodicity: DEFAULT_PERIODICITY,
       privateLocations: DEFAULT_PRIVATE_LOCATIONS,
     },
@@ -110,6 +115,13 @@ export function FormSchedulingRegions({
   }
 
   if (!workspace) return null;
+
+  // Fork addition (TWC self-host): hide the public-cloud regions grid when
+  // running self-hosted. Monitoring happens exclusively from chart-managed
+  // private-locations in our infra; the upstream `ams/fra/iad/...` checker
+  // fleet does not exist in this deployment, so showing the picker leads
+  // operators to schedule checks that will never run.
+  const isSelfHost = getPublicConfig().selfHost;
 
   const allowedRegions = workspace.limits.regions.filter(
     (r) => !regionDict[r as keyof typeof regionDict].deprecated,
@@ -182,16 +194,18 @@ export function FormSchedulingRegions({
               </Note>
             ) : null}
           </FormCardContent>
-          <FormCardSeparator />
-          <FormCardContent className="grid gap-4">
-            <Note color="warning">
-              <Info />
-              To minimize false positives, we recommend monitoring your endpoint
-              in at least 3 regions.
-            </Note>
-            <FormField
-              control={form.control}
-              name="regions"
+          {!isSelfHost && (
+            <>
+              <FormCardSeparator />
+              <FormCardContent className="grid gap-4">
+                <Note color="warning">
+                  <Info />
+                  To minimize false positives, we recommend monitoring your
+                  endpoint in at least 3 regions.
+                </Note>
+                <FormField
+                  control={form.control}
+                  name="regions"
               render={() => (
                 <FormItem>
                   <FormControl>
@@ -337,7 +351,9 @@ export function FormSchedulingRegions({
                 </FormItem>
               )}
             />
-          </FormCardContent>
+              </FormCardContent>
+            </>
+          )}
           <FormCardSeparator />
           <FormCardContent className="grid gap-4">
             {privateLocations.length === 0 ? (
@@ -437,21 +453,32 @@ export function FormSchedulingRegions({
           </FormCardContent>
           <FormCardFooter>
             <FormCardFooterInfo>
-              Your plan allows you to run{" "}
-              <span className="font-medium text-foreground">{maxRegions}</span>{" "}
-              out of{" "}
-              <span className="font-medium text-foreground">
-                {allowedRegions.length}
-              </span>{" "}
-              regions. Learn more about{" "}
-              <Link
-                href="https://docs.openstatus.dev/reference/http-monitor/#regions"
-                rel="noreferrer"
-                target="_blank"
-              >
-                Regions
-              </Link>{" "}
-              and{" "}
+              {!isSelfHost && (
+                <>
+                  Your plan allows you to run{" "}
+                  <span className="font-medium text-foreground">
+                    {maxRegions}
+                  </span>{" "}
+                  out of{" "}
+                  <span className="font-medium text-foreground">
+                    {allowedRegions.length}
+                  </span>{" "}
+                  regions.{" "}
+                </>
+              )}
+              Learn more about{" "}
+              {!isSelfHost && (
+                <>
+                  <Link
+                    href="https://docs.openstatus.dev/reference/http-monitor/#regions"
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    Regions
+                  </Link>{" "}
+                  and{" "}
+                </>
+              )}
               <Link
                 href="https://docs.openstatus.dev/reference/http-monitor/#frequency"
                 rel="noreferrer"
