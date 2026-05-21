@@ -82,7 +82,15 @@ export function FormSchedulingRegions({
     defaultValues: defaultValues ?? {
       regions: getPublicConfig().selfHost ? [] : DEFAULT_REGIONS_HOSTED,
       periodicity: DEFAULT_PERIODICITY,
-      privateLocations: DEFAULT_PRIVATE_LOCATIONS,
+      // Self-host: default-select every available private location (typically
+      // just `chart-managed-eks`) so a new monitor actually runs out of the
+      // box. The upstream default — empty — leaves new monitors stuck in
+      // "scheduled but no executor" until the operator notices the unchecked
+      // box. Hosted retains the empty default (regions cover the common
+      // case, private-location is opt-in).
+      privateLocations: getPublicConfig().selfHost
+        ? privateLocations.map((pl) => pl.id)
+        : DEFAULT_PRIVATE_LOCATIONS,
     },
   });
   const [isPending, startTransition] = useTransition();

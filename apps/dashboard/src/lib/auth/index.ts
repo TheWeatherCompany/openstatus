@@ -141,6 +141,41 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     async session(params) {
       return params.session;
     },
+    // Fork addition (TWC self-host): allow post-auth redirects to any
+    // subdomain within AUTH_COOKIE_DOMAIN scope. NextAuth v5's default
+    // redirect callback strips cross-origin callbackUrl values back to
+    // baseUrl — which breaks the SSO page-access flow, where status-page
+    // hands the Okta dance to the dashboard (apex) with
+    // `callbackUrl=https://<slug>.openstatus.<env>.mercury.weather.com/`.
+    // Without this callback the user finishes Okta auth and lands on the
+    // dashboard instead of bouncing back to the slug.
+    //
+    // Security: we only allow hosts within the SAME suffix already trusted
+    // for cookie sharing — `*.openstatus.<env>.mercury.weather.com` plus
+    // the apex itself. Any external URL still snaps back to baseUrl.
+    async redirect({ url, baseUrl }) {
+      if (url.startsWith("/")) return `${baseUrl}${url}`;
+      if (url.startsWith(baseUrl)) return url;
+
+      const cookieDomain = process.env.AUTH_COOKIE_DOMAIN;
+      if (cookieDomain) {
+        try {
+          const target = new URL(url);
+          // AUTH_COOKIE_DOMAIN is `.openstatus.<env>.mercury.weather.com`.
+          // Allow both `<slug>.openstatus.<env>...` (endsWith match) AND
+          // the apex `openstatus.<env>...` (when prefixing a dot matches).
+          if (
+            target.hostname.endsWith(cookieDomain) ||
+            `.${target.hostname}` === cookieDomain
+          ) {
+            return url;
+          }
+        } catch {
+          // Not a parseable URL → fall through to baseUrl.
+        }
+      }
+      return baseUrl;
+    },
   },
   events: {
     // That should probably done in the callback method instead
