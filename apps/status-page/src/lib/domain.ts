@@ -30,13 +30,35 @@ export const getValidSubdomain = (host?: string | null) => {
     }
   }
 
-  // In case the host is a custom domain
+  // In case the host is a custom domain. The exclusion list is upstream-
+  // managed: hosts on these parent domains are treated as "managed slugs"
+  // (subdomain = the leftmost label, looked up via `page.slug`). Hosts
+  // outside the list fall through as custom vanity domains (looked up via
+  // `page.customDomain` against the full host).
+  //
+  // STATUS_PAGE_ORIGIN (fork addition, TWC self-host): the chart injects
+  // this env var on the status-page pod with the value of the managed
+  // wildcard parent — e.g. `openstatus.dev.mercury.weather.com`,
+  // `openstatus.nonprod.mercury.weather.com`,
+  // `openstatus.mercury.weather.com`. Adding it to the exclusion makes
+  // `<slug>.openstatus.<env>.mercury.weather.com` resolve to the leftmost
+  // label as a slug, matching upstream's behavior for `*.openstatus.dev`.
+  //
+  // Why this matters in prod: prod's host is
+  // `<slug>.openstatus.mercury.weather.com` — no ".dev" anywhere, so the
+  // upstream substring check (`host.includes("openstatus.dev")`) misses,
+  // and the code mistakenly treats `mercury.openstatus.mercury.weather.com`
+  // as a custom domain, looking up the full host instead of the slug.
+  // Dev escapes this only because "openstatus.dev" happens to appear as a
+  // substring (env label is literally "dev").
+  const managedOrigin = process.env.STATUS_PAGE_ORIGIN;
   if (
     host &&
     !(
       host?.includes("stpg.dev") ||
       host?.includes("openstatus.dev") ||
-      host?.endsWith(".vercel.app")
+      host?.endsWith(".vercel.app") ||
+      (managedOrigin && host?.endsWith(`.${managedOrigin}`))
     )
   ) {
     subdomain = host;
