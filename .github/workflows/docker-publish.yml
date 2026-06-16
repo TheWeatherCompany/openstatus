@@ -74,7 +74,13 @@ jobs:
     runs-on: ubuntu-latest
     needs: [prepare]
     if: needs.prepare.outputs.services != '[]'
-    timeout-minutes: 30
+    # Bumped from 30 → 60: the Next.js standalone builds (dashboard,
+    # status-page) push monorepo-sized layers and routinely landed in the
+    # 28-32 min range. The 30-min cap was silently killing them mid-push
+    # (each rerun left a partial manifest on dev ECR — the fast services
+    # made it through and we never noticed the slow ones were missing).
+    # 60 gives headroom without unbounding it.
+    timeout-minutes: 60
     # GitHub Environment provides AWS_ACCOUNT_ID + AWS_REGION vars (Mercury
     # convention — same as mercury-actions release.yaml). On push to main
     # the env defaults to `dev`. workflow_dispatch lets operators pick
